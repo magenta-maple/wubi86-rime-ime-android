@@ -3,6 +3,7 @@ package cn.kylebing.meifeng.wubi.ime
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -36,6 +37,7 @@ class WubiImeService : InputMethodService(), KeyboardListener {
     private var rankRows = mutableListOf<RankEdit>()
     private var rankDirty = false
     private var rankCode = ""
+    private var lastSyncedInputType: Int? = null
 
     data class RankEdit(
         var text: String,
@@ -86,7 +88,9 @@ class WubiImeService : InputMethodService(), KeyboardListener {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         quotePair.reset()
-        keyboard.returnTitle = returnTitle(info)
+        keyboard.reloadPhoneLayoutFromPrefs()
+        syncReturnKey(info)
+        syncEnglishModeForHostField(info)
         keyboard.applyNight()
         keyboard.needsGlobe = shouldOfferSwitchingToNextInputMethod()
         syncKeyboardHeight()
@@ -125,13 +129,92 @@ class WubiImeService : InputMethodService(), KeyboardListener {
 
     private fun returnTitle(info: EditorInfo?): String {
         val ime = info?.imeOptions ?: return "换行"
+        if (ime and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return "换行"
         return when (ime and EditorInfo.IME_MASK_ACTION) {
             EditorInfo.IME_ACTION_GO -> "前往"
             EditorInfo.IME_ACTION_SEARCH -> "搜索"
             EditorInfo.IME_ACTION_SEND -> "发送"
             EditorInfo.IME_ACTION_NEXT -> "下一项"
+            EditorInfo.IME_ACTION_PREVIOUS -> "上一项"
             EditorInfo.IME_ACTION_DONE -> "完成"
             else -> "换行"
+        }
+    }
+
+    private fun returnFill(info: EditorInfo?, hasComposition: Boolean): KeyFill {
+        val ime = info?.imeOptions ?: return KeyFill.Standard
+        if (ime and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return KeyFill.Standard
+        val isAction = when (ime and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_GO,
+            EditorInfo.IME_ACTION_SEARCH,
+            EditorInfo.IME_ACTION_SEND,
+            EditorInfo.IME_ACTION_NEXT,
+            EditorInfo.IME_ACTION_PREVIOUS,
+            EditorInfo.IME_ACTION_DONE -> true
+            else -> false
+        }
+        if (!isAction) return KeyFill.Standard
+        // 对齐 iOS：主操作键在空内容且未组词时灰显
+        return if (!hasComposition && !hasFieldText()) KeyFill.Disabled else KeyFill.Primary
+    }
+
+    private fun hasFieldText(): Boolean {
+        val ic = currentInputConnection ?: return false
+        val before = ic.getTextBeforeCursor(1, 0)
+        val after = ic.getTextAfterCursor(1, 0)
+        return !before.isNullOrEmpty() || !after.isNullOrEmpty()
+    }
+
+    private fun syncReturnKey(info: EditorInfo? = currentInputEditorInfo) {
+        if (!::keyboard.isInitialized) return
+        keyboard.updateReturnKey(returnTitle(info), returnFill(info, keyboard.preedit.isNotEmpty()))
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        lastSyncedInputType = null
+        super.onFinishInputView(finishingInput)
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        syncReturnKey()
+    }
+
+    /// 邮箱、网址框自动英文直出；同一框内用户手动切中文后不再强制
+    private fun syncEnglishModeForHostField(info: EditorInfo?) {
+        if (!::keyboard.isInitialized) return
+        val type = info?.inputType ?: InputType.TYPE_CLASS_TEXT
+        if (lastSyncedInputType != type) {
+            lastSyncedInputType = type
+            keyboard.setHostInputType(type)
+        }
+        val wantsEnglish = wantsEnglish(info)
+        if (keyboard.english == wantsEnglish) return
+        if (keyboard.rankVisible) finishRank()
+        if (keyboard.pickingHanzi) keyboard.endPick()
+        if (keyboard.addWord) keyboard.endAddWord()
+        keyboard.setEnglishMode(wantsEnglish)
+        engine.post {
+            if (engine.isComposing) engine.clearComposition()
+            publish()
+        }
+    }
+
+    private fun wantsEnglish(info: EditorInfo?): Boolean {
+        val type = info?.inputType ?: return false
+        if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+        return when (type and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_URI -> true
+            else -> false
         }
     }
 
@@ -144,6 +227,8 @@ class WubiImeService : InputMethodService(), KeyboardListener {
     override fun onKey(spec: KeySpec) {
         when (spec.action) {
             KeyAction.Character -> handleCharacter(spec.payload.ifEmpty { spec.title })
+            KeyAction.Literal -> handleLiteral(spec.payload.ifEmpty { spec.title })
+            KeyAction.SelectCandidate -> handleSelectCandidate(spec.payload.toIntOrNull() ?: return)
             KeyAction.Space -> handleSpace()
             KeyAction.Return -> handleReturn()
             KeyAction.Delete -> handleDelete()
@@ -337,6 +422,38 @@ class WubiImeService : InputMethodService(), KeyboardListener {
         syncKeyboardHeight()
         // 高度变化后立刻重算 insets，避免短暂穿透
         updateFullscreenMode()
+    }
+
+    private fun handleSelectCandidate(index: Int) {
+        if (keyboard.addWord && keyboard.editingCode) return
+        if (keyboard.english) return
+        selectDisplayed(index)
+    }
+
+    private fun handleLiteral(text: String) {
+        if (keyboard.pickingHanzi) return
+        if (punctSymbols.isNotEmpty()) {
+            handleCharacter(text)
+            return
+        }
+        if (keyboard.addWord && keyboard.editingCode) {
+            engine.post {
+                engine.clearComposition()
+                publish()
+            }
+            keyboard.appendAddWordCode(text)
+            return
+        }
+        engine.post {
+            if (engine.isComposing) engine.clearComposition()
+            val paint = engine.paint()
+            handler.post {
+                applyPaint(paint)
+                if (shouldPunct(text)) applyPunct(text)
+                else if (keyboard.addWord) keyboard.appendAddWordText(text)
+                else insertCommitted(text)
+            }
+        }
     }
 
     private fun handleCharacter(text: String) {
@@ -610,6 +727,7 @@ class WubiImeService : InputMethodService(), KeyboardListener {
         currentInputConnection?.commitText(text, 1)
         caretTail = (caretTail + text).takeLast(8)
         RecentHanziStore.append(text)
+        syncReturnKey()
     }
 
     private fun deliverCommit(closeSymbol: Boolean, symbolText: String) {
@@ -681,6 +799,7 @@ class WubiImeService : InputMethodService(), KeyboardListener {
         keyboard.rankAvailable = canRank()
         keyboard.recentAvailable = RecentHanziStore.characters.isNotEmpty()
         if (paint.texts.isEmpty()) keyboard.expandVisible = false
+        syncReturnKey()
         keyboard.invalidate()
     }
 

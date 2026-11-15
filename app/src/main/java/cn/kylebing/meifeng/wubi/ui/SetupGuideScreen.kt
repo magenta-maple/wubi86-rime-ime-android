@@ -7,6 +7,7 @@ import android.content.Intent
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.key
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -47,6 +49,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -68,6 +71,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -248,8 +254,23 @@ private fun LookPage() {
     var hdr by remember { mutableStateOf(KeyboardPrefs.hdrKeyPressEnabled) }
     var center by remember { mutableStateOf(KeyboardPrefs.centerCandidatesOnWideScreen) }
     var accent by remember { mutableStateOf(KeyboardPrefs.accentColorHex) }
+    var physical by remember { mutableStateOf(KeyboardPrefs.phonePhysicalStagger) }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            SettingsCard(title = "键位错位") {
+                PhoneStaggerSchemePicker(physical) {
+                    physical = it
+                    KeyboardPrefs.phonePhysicalStagger = it
+                }
+                Text(
+                    "系统式接近自带键盘：第二排半格错位，Shift 与回删同宽。实体错位按真实键盘相对第一排对齐，Shift 更窄；回删左边中文是「2」上屏第二候选，英文时邮箱为 @、其它为 .。重新打开键盘后生效。",
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         item {
             SettingsCard(title = "外观") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -344,6 +365,70 @@ private fun LookPage() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PhoneStaggerSchemePicker(physical: Boolean, onChange: (Boolean) -> Unit) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        PhoneStaggerOption(false, "系统式", "接近系统键盘", physical, onChange)
+        PhoneStaggerOption(true, "实体错位", "对齐真实键盘", physical, onChange)
+    }
+}
+
+@Composable
+private fun PhoneStaggerOption(
+    option: Boolean,
+    title: String,
+    subtitle: String,
+    physical: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(option) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PhoneStaggerDiagram(option, Modifier.width(148.dp).height(74.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        RadioButton(selected = physical == option, onClick = { onChange(option) })
+    }
+}
+
+@Composable
+private fun PhoneStaggerDiagram(physical: Boolean, modifier: Modifier) {
+    val special = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    val key = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    Canvas(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
+        val gap = 1.6f
+        val unit = size.width / 10f
+        val rowH = maxOf((size.height - gap * 2) / 3f, 8f)
+        fun row(y: Float, pad: Float, widths: List<Float>, specials: Set<Int>) {
+            var x = pad * unit
+            widths.forEachIndexed { i, w ->
+                drawRoundRect(
+                    color = if (i in specials) special else key,
+                    topLeft = Offset(x + 0.6f, y),
+                    size = Size((w * unit - 1.2f).coerceAtLeast(2f), rowH),
+                    cornerRadius = CornerRadius(3f, 3f)
+                )
+                x += w * unit
+            }
+        }
+        row(0f, 0f, List(10) { 1f }, emptySet())
+        row(rowH + gap, if (physical) 0.28f else 0.5f, List(9) { 1f }, emptySet())
+        val zWidths = if (physical) listOf(0.87f) + List(8) { 1f } + listOf(1.13f)
+        else listOf(1.5f) + List(7) { 1f } + listOf(1.5f)
+        row((rowH + gap) * 2, 0f, zWidths, if (physical) setOf(0, 8, 9) else setOf(0, 8))
     }
 }
 

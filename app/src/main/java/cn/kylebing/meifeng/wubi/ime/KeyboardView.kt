@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.MotionEvent
 import android.view.View
 import cn.kylebing.meifeng.wubi.data.KeyboardPrefs
@@ -56,17 +57,51 @@ class KeyboardView(context: Context) : View(context) {
     var caps = false
         private set
     var returnTitle = "换行"
-        set(value) {
-            if (field == value) return
-            field = value
-            rebuild()
-        }
+        private set
+    var returnFill = KeyFill.Standard
+        private set
+
+    fun updateReturnKey(title: String, fill: KeyFill) {
+        if (returnTitle == title && returnFill == fill) return
+        returnTitle = title
+        returnFill = fill
+        rebuild()
+    }
+
     var needsGlobe = true
         set(value) {
             if (field == value) return
             field = value
             rebuild()
         }
+
+    private var hostInputType = InputType.TYPE_CLASS_TEXT
+    private var appliedPhysicalStagger = false
+
+    fun setHostInputType(type: Int) {
+        if (hostInputType == type) return
+        hostInputType = type
+        if (KeyboardPrefs.phonePhysicalStagger && english && page == KeyboardPage.Letters) rebuild()
+    }
+
+    fun reloadPhoneLayoutFromPrefs() {
+        val physical = KeyboardPrefs.phonePhysicalStagger
+        if (physical == appliedPhysicalStagger) return
+        appliedPhysicalStagger = physical
+        rebuild()
+    }
+
+    fun setEnglishMode(value: Boolean) {
+        if (english == value) return
+        english = value
+        shift = false
+        caps = false
+        if (english) {
+            expandVisible = false
+            rankVisible = false
+        }
+        rebuild()
+    }
 
     var preedit = ""
         set(value) {
@@ -122,6 +157,8 @@ class KeyboardView(context: Context) : View(context) {
     private var deleteArmed = false
     private var spaceCursor = false
     private var lastSpaceX = 0f
+    private var keyDownY = 0f
+    private var flickSecondary = false
     private var holdRunnable: Runnable? = null
     private val face = RectF()
     private val shadow = RectF()
@@ -239,12 +276,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     fun toggleLanguage() {
-        english = !english
-        shift = false
-        caps = false
-        expandVisible = false
-        rankVisible = false
-        rebuild()
+        setEnglishMode(!english)
     }
 
     fun toggleShift() {
@@ -346,32 +378,72 @@ class KeyboardView(context: Context) : View(context) {
     private fun rebuild() {
         keys.clear()
         if (width <= 0) return
+        appliedPhysicalStagger = KeyboardPrefs.phonePhysicalStagger
         val rows = layout()
         val top = barH + sameH
         val rowH = (height - top) / rows.size.toFloat()
-        val insetY = KeyboardTheme.dp(context, 5.5f)
-        val insetX = KeyboardTheme.dp(context, 3f)
         rows.forEachIndexed { ri, row ->
             val y = top + ri * rowH
-            val total = row.sumOf { it.widthFactor.toDouble() }.toFloat().coerceAtLeast(0.01f)
-            var x = 0f
-            if (page == KeyboardPage.Letters && ri == 1) {
-                val pad = width * 0.05f
-                x = pad
-            }
-            row.forEachIndexed { i, spec ->
-                val isLetter = spec.action == KeyAction.Character && !spec.special
-                val cellW = if (page == KeyboardPage.Letters && ri <= 2 && isLetter) width * 0.1f
-                else if (page == KeyboardPage.Letters && ri <= 2) {
-                    val letters = row.count { it.action == KeyAction.Character && !it.special }
-                    (width - letters * width * 0.1f) / max(1, row.size - letters)
-                } else width * (spec.widthFactor / total)
-                val cell = RectF(x + 0.5f, y, x + cellW - 0.5f, y + rowH)
-                keys.add(PlacedKey(spec, cell))
-                x += cellW
+            if (ri <= 2) {
+                val plan = phoneRowPlan(row, ri)
+                var x = plan.first * width
+                row.forEachIndexed { i, spec ->
+                    val cellW = plan.second[i] * width
+                    keys.add(PlacedKey(spec, RectF(x + 0.5f, y, x + cellW - 0.5f, y + rowH)))
+                    x += cellW
+                }
+            } else {
+                val total = row.sumOf { it.widthFactor.toDouble() }.toFloat().coerceAtLeast(0.01f)
+                var x = 0f
+                row.forEach { spec ->
+                    val cellW = width * (spec.widthFactor / total)
+                    keys.add(PlacedKey(spec, RectF(x + 0.5f, y, x + cellW - 0.5f, y + rowH)))
+                    x += cellW
+                }
             }
         }
         invalidate()
+    }
+
+    // 与 iOS phoneRowPlan 一致：系统式第二排半格；实体错位按 Magic Keyboard 偏移
+    private fun phoneRowPlan(specs: List<KeySpec>, rowIndex: Int): Pair<Float, List<Float>> {
+        val unit = 0.1f
+        fun isLetter(spec: KeySpec) = spec.action == KeyAction.Character
+        val letterCount = specs.count { isLetter(it) }
+        if (!KeyboardPrefs.phonePhysicalStagger) {
+            val leadingPad = if (rowIndex == 1) unit * 0.5f else 0f
+            val specials = specs.size - letterCount
+            val remain = max(1f - leadingPad - letterCount * unit, 0.01f)
+            val specialWidth = if (specials > 0) remain / specials else unit
+            return leadingPad to specs.map { if (isLetter(it)) unit else specialWidth }
+        }
+        val stagger = phoneStaggerUnits(rowIndex) * unit
+        val leadingSpecials = specs.takeWhile { !isLetter(it) }.size
+        val trailingSpecials = specs.size - leadingSpecials - letterCount
+        val midTrailing = max(trailingSpecials - 1, 0)
+        val lettersWidth = (letterCount + midTrailing) * unit
+        val remain = max(1f - stagger - lettersWidth, 0.01f)
+        val widths = ArrayList<Float>(specs.size)
+        if (leadingSpecials > 0) {
+            val each = stagger / leadingSpecials
+            repeat(leadingSpecials) { widths.add(each) }
+        }
+        val rest = specs.drop(leadingSpecials)
+        rest.forEachIndexed { offset, spec ->
+            val isLast = offset == rest.lastIndex
+            widths.add(
+                if (isLetter(spec) || (!isLast && !isLetter(spec) && trailingSpecials > 1)) unit
+                else remain
+            )
+        }
+        val leadingPad = if (leadingSpecials == 0) stagger else 0f
+        return leadingPad to widths
+    }
+
+    private fun phoneStaggerUnits(rowIndex: Int): Float = when (rowIndex) {
+        1 -> 1.88f - 1.6f
+        2 -> 2.465f - 1.6f
+        else -> 0f
     }
 
     private fun layout(): List<List<KeySpec>> = when (page) {
@@ -383,47 +455,116 @@ class KeyboardView(context: Context) : View(context) {
     private fun letterLayout(): List<List<KeySpec>> {
         val upper = if (english) shift || caps else true
         val bold = !english && (shift || caps)
+        val physical = KeyboardPrefs.phonePhysicalStagger
         fun chars(s: String) = s.map { c ->
             val raw = c.toString()
             val text = if (upper) raw.uppercase() else raw.lowercase()
             val payload = if (english) text else raw.lowercase()
-            KeySpec(text, KeyAction.Character, payload, bold = bold)
+            KeySpec(text, KeyAction.Character, payload, bold = bold, secondary = letterFlickSecondary(raw))
         }
         val lang = if (english) "英" else "中"
+        val zTrail = if (physical) listOf(phoneSelectSecondKey(), phoneDeleteKey())
+        else listOf(phoneDeleteKey())
         return listOf(
             chars("qwertyuiop"),
             chars("asdfghjkl"),
             listOf(
-                KeySpec("", KeyAction.Shift, widthFactor = 1.5f, special = true, showsPopup = false, bold = shift || caps)
-            ) + chars("zxcvbnm") + listOf(
-                KeySpec("", KeyAction.Delete, widthFactor = 1.5f, special = true, showsPopup = false)
-            ),
+                KeySpec(
+                    "",
+                    KeyAction.Shift,
+                    widthFactor = if (physical) 0.87f else 1.5f,
+                    special = true,
+                    showsPopup = false,
+                    bold = shift || caps
+                )
+            ) + chars("zxcvbnm") + zTrail,
             bottom(KeySpec("123", KeyAction.SwitchNumbers, widthFactor = 1.4f, special = true, showsPopup = false), lang)
         )
     }
 
+    private fun letterFlickSecondary(letter: String): String? = when (letter.lowercase()) {
+        "s" -> "$"
+        "p" -> "@"
+        "v" -> "?"
+        "b" -> "!"
+        "n" -> ","
+        "m" -> if (english) "." else "。"
+        else -> null
+    }
+
+    private fun phoneSelectSecondKey(): KeySpec {
+        if (english) {
+            val symbol = englishExtraKeySymbol()
+            return KeySpec(symbol, KeyAction.Character, symbol, widthFactor = 1f, special = true, showsPopup = false)
+        }
+        return KeySpec("2", KeyAction.SelectCandidate, "1", widthFactor = 1f, special = true, showsPopup = false)
+    }
+
+    private fun englishExtraKeySymbol(): String {
+        val v = hostInputType and InputType.TYPE_MASK_VARIATION
+        return if (
+            v == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            v == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        ) "@" else "."
+    }
+
+    private fun phoneDeleteKey() =
+        KeySpec("", KeyAction.Delete, widthFactor = 1.5f, special = true, showsPopup = false)
+
     private fun numberLayout(): List<List<KeySpec>> {
         fun c(items: List<String>) = items.map { KeySpec(it, KeyAction.Character, it) }
-        return listOf(
-            c(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
-            c(listOf("-", "/", ":", ";", "(", ")", "$", "&", "@", "\"")),
-            listOf(KeySpec("#+=", KeyAction.SwitchSymbols, widthFactor = 1.5f, special = true, showsPopup = false)) +
-                c(listOf(".", ",", "?", "!", "'")) +
-                listOf(KeySpec("", KeyAction.Delete, widthFactor = 1.5f, special = true, showsPopup = false)),
-            bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), if (english) "英" else "中")
+        val physical = KeyboardPrefs.phonePhysicalStagger
+        val switchKey = KeySpec(
+            "#+=",
+            KeyAction.SwitchSymbols,
+            widthFactor = if (physical) 0.87f else 1.5f,
+            special = true,
+            showsPopup = false
         )
+        val lang = if (english) "英" else "中"
+        return if (physical) {
+            listOf(
+                c(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
+                c(listOf("-", "/", ":", ";", "(", ")", "$", "&", "@")),
+                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'", "\"")) + listOf(phoneDeleteKey()),
+                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
+            )
+        } else {
+            listOf(
+                c(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
+                c(listOf("-", "/", ":", ";", "(", ")", "$", "&", "@", "\"")),
+                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'")) + listOf(phoneDeleteKey()),
+                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
+            )
+        }
     }
 
     private fun symbolLayout(): List<List<KeySpec>> {
         fun c(items: List<String>) = items.map { KeySpec(it, KeyAction.Character, it) }
-        return listOf(
-            c(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=")),
-            c(listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•")),
-            listOf(KeySpec("123", KeyAction.SwitchNumbers, widthFactor = 1.5f, special = true, showsPopup = false)) +
-                c(listOf(".", ",", "?", "!", "'")) +
-                listOf(KeySpec("", KeyAction.Delete, widthFactor = 1.5f, special = true, showsPopup = false)),
-            bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), if (english) "英" else "中")
+        val physical = KeyboardPrefs.phonePhysicalStagger
+        val switchKey = KeySpec(
+            "123",
+            KeyAction.SwitchNumbers,
+            widthFactor = if (physical) 0.87f else 1.5f,
+            special = true,
+            showsPopup = false
         )
+        val lang = if (english) "英" else "中"
+        return if (physical) {
+            listOf(
+                c(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=")),
+                c(listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥")),
+                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'", "•")) + listOf(phoneDeleteKey()),
+                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
+            )
+        } else {
+            listOf(
+                c(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=")),
+                c(listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•")),
+                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'")) + listOf(phoneDeleteKey()),
+                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
+            )
+        }
     }
 
     private fun bottom(leading: KeySpec, lang: String): List<KeySpec> {
@@ -434,14 +575,14 @@ class KeyboardView(context: Context) : View(context) {
                 KeySpec("", KeyAction.NextInput, widthFactor = 1.0f, special = true, showsPopup = false),
                 KeySpec(lang, KeyAction.ToggleLanguage, widthFactor = 1.0f, special = true, showsPopup = false),
                 KeySpec("", KeyAction.Space, widthFactor = 4.5f, showsPopup = false, badge = if (english) null else "五"),
-                KeySpec(returnTitle, KeyAction.Return, widthFactor = 2.1f, special = true, showsPopup = false)
+                KeySpec(returnTitle, KeyAction.Return, widthFactor = 2.1f, special = true, showsPopup = false, fill = returnFill)
             )
         } else {
             listOf(
                 leading.copy(widthFactor = 1.4f),
                 KeySpec(lang, KeyAction.ToggleLanguage, widthFactor = 1.1f, special = true, showsPopup = false),
                 KeySpec("", KeyAction.Space, widthFactor = 5.2f, showsPopup = false, badge = if (english) null else "五"),
-                KeySpec(returnTitle, KeyAction.Return, widthFactor = 2.1f, special = true, showsPopup = false)
+                KeySpec(returnTitle, KeyAction.Return, widthFactor = 2.1f, special = true, showsPopup = false, fill = returnFill)
             )
         }
     }
@@ -468,6 +609,8 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawRoundRect(shadow, radius, radius, paint)
             }
             paint.color = when {
+                k.spec.fill == KeyFill.Primary && pressed -> theme.primaryPressed
+                k.spec.fill == KeyFill.Primary -> theme.primaryFill
                 pressed && k.spec.special -> theme.specialPressed
                 pressed -> theme.keyPressed
                 k.spec.special -> theme.specialFill
@@ -486,8 +629,10 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawKeyContent(canvas: Canvas, spec: KeySpec, face: RectF, pressed: Boolean) {
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.alpha = 255
-        textPaint.color = theme.title
+        val primary = spec.fill == KeyFill.Primary
+        val disabled = spec.fill == KeyFill.Disabled
+        textPaint.alpha = if (disabled) 90 else 255
+        textPaint.color = if (primary) theme.primaryTitle else theme.title
         textPaint.typeface = if (spec.bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
         when (spec.action) {
             KeyAction.Shift -> drawShiftIcon(canvas, face, filled = shift || caps)
@@ -508,11 +653,33 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             else -> {
-                val title = spec.title
+                val title = if (pressed && flickSecondary) spec.secondary ?: spec.title else spec.title
                 if (title.isEmpty()) return
-                textPaint.textSize = if (spec.special) KeyboardTheme.dp(context, 15f) else KeyboardTheme.dp(context, 22f)
+                val isLower = title.length == 1 && title[0].isLetter() && title[0].isLowerCase()
+                textPaint.textSize = KeyboardTheme.dp(
+                    context,
+                    when {
+                        spec.special -> 15f
+                        isLower -> 25f
+                        else -> 22f
+                    }
+                )
                 val cy = face.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
                 canvas.drawText(title, face.centerX(), cy, textPaint)
+                val secondary = spec.secondary
+                if (!secondary.isNullOrEmpty() && !spec.special) {
+                    textPaint.textAlign = Paint.Align.RIGHT
+                    textPaint.textSize = KeyboardTheme.dp(context, 11f)
+                    textPaint.alpha = if (pressed && flickSecondary) 50 else 102
+                    canvas.drawText(
+                        secondary,
+                        face.right - KeyboardTheme.dp(context, 4f),
+                        face.top + KeyboardTheme.dp(context, 13f),
+                        textPaint
+                    )
+                    textPaint.textAlign = Paint.Align.CENTER
+                    textPaint.alpha = if (disabled) 90 else 255
+                }
             }
         }
         if (spec.action == KeyAction.Shift && caps) {
@@ -1346,10 +1513,13 @@ class KeyboardView(context: Context) : View(context) {
                 }
                 val idx = keys.indexOfFirst { it.cell.contains(x, y) }
                 pressedIndex = idx
+                keyDownY = y
+                flickSecondary = false
                 if (idx >= 0) {
                     listener?.onTouchKey()
                     val spec = keys[idx].spec
                     if (spec.action == KeyAction.Character && spec.secondary == null) fire(spec)
+                    if (spec.action == KeyAction.SelectCandidate) fire(spec)
                     if (spec.action == KeyAction.Delete) {
                         fire(spec)
                         armDelete()
@@ -1389,6 +1559,14 @@ class KeyboardView(context: Context) : View(context) {
                         lastSpaceX = x
                     }
                 }
+                val flickSpec = keys.getOrNull(pressedIndex)?.spec
+                if (flickSpec?.secondary != null) {
+                    val next = y - keyDownY <= -KeyboardTheme.dp(context, 14f)
+                    if (next != flickSecondary) {
+                        flickSecondary = next
+                        invalidate()
+                    }
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val commit = event.actionMasked == MotionEvent.ACTION_UP
@@ -1420,14 +1598,21 @@ class KeyboardView(context: Context) : View(context) {
                 val spec = keys.getOrNull(idx)?.spec
                 if (spec != null && commit && !spaceCursor) {
                     when (spec.action) {
-                        KeyAction.Character -> if (spec.secondary != null) fire(spec)
-                        KeyAction.Delete -> {}
+                        KeyAction.Character -> if (spec.secondary != null) {
+                            if (flickSecondary) {
+                                fire(spec.copy(action = KeyAction.Literal, payload = spec.secondary, title = spec.secondary))
+                            } else {
+                                fire(spec)
+                            }
+                        }
+                        KeyAction.SelectCandidate, KeyAction.Delete -> {}
                         else -> fire(spec)
                     }
                     if (spec.action == KeyAction.Character && shift && !caps && page == KeyboardPage.Letters) {
                         consumeOneShotShift()
                     }
                 }
+                flickSecondary = false
                 spaceCursor = false
                 val hold = KeyboardPrefs.keyPressHoldMillis
                 if (hold > 0) handler.postDelayed({ invalidate() }, hold.toLong()) else invalidate()

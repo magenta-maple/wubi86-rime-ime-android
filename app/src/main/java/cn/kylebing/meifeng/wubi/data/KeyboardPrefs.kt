@@ -75,6 +75,11 @@ object KeyboardPrefs {
         get() = p.getBoolean("keyboard.candidate.centerOnPad", false)
         set(v) { p.edit().putBoolean("keyboard.candidate.centerOnPad", v).commit() }
 
+    // 与 iOS keyboard.phone.physicalStagger 同一键：第二排按实体键盘错位，回删左侧多一颗键
+    var phonePhysicalStagger: Boolean
+        get() = p.getBoolean("keyboard.phone.physicalStagger", false)
+        set(v) { p.edit().putBoolean("keyboard.phone.physicalStagger", v).apply() }
+
     var enterClearsCode: Boolean
         get() = p.getBoolean("keyboard.enter.clearsCode", false)
         set(v) { p.edit().putBoolean("keyboard.enter.clearsCode", v).commit() }
