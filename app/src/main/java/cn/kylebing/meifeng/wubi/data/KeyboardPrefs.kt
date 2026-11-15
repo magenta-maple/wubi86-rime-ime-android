@@ -75,10 +75,22 @@ object KeyboardPrefs {
         get() = p.getBoolean("keyboard.candidate.centerOnPad", false)
         set(v) { p.edit().putBoolean("keyboard.candidate.centerOnPad", v).commit() }
 
+    var phoneLayout: PhoneKeyboardLayout
+        get() {
+            val raw = p.getString("keyboard.phone.layout", null)
+            PhoneKeyboardLayout.entries.find { it.raw == raw }?.let { return it }
+            return if (p.getBoolean("keyboard.phone.physicalStagger", false)) {
+                PhoneKeyboardLayout.Physical
+            } else {
+                PhoneKeyboardLayout.System
+            }
+        }
+        set(v) { p.edit().putString("keyboard.phone.layout", v.raw).apply() }
+
     // 与 iOS keyboard.phone.physicalStagger 同一键：第二排按实体键盘错位，回删左侧多一颗键
     var phonePhysicalStagger: Boolean
-        get() = p.getBoolean("keyboard.phone.physicalStagger", false)
-        set(v) { p.edit().putBoolean("keyboard.phone.physicalStagger", v).apply() }
+        get() = phoneLayout == PhoneKeyboardLayout.Physical
+        set(v) { phoneLayout = if (v) PhoneKeyboardLayout.Physical else PhoneKeyboardLayout.System }
 
     var enterClearsCode: Boolean
         get() = p.getBoolean("keyboard.enter.clearsCode", false)
@@ -127,4 +139,10 @@ object KeyboardPrefs {
         if (s.length != 6 || !s.all { it in '0'..'9' || it in 'A'..'F' }) return null
         return s
     }
+}
+
+enum class PhoneKeyboardLayout(val raw: String) {
+    System("system"),
+    Physical("physical"),
+    BlackberryQ10("blackberryQ10")
 }

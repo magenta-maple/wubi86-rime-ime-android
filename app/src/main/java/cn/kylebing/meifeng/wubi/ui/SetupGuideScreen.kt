@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +76,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -87,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import cn.kylebing.meifeng.wubi.R
 import cn.kylebing.meifeng.wubi.data.AppPaths
 import cn.kylebing.meifeng.wubi.data.KeyboardPrefs
+import cn.kylebing.meifeng.wubi.data.PhoneKeyboardLayout
 import cn.kylebing.meifeng.wubi.data.PunctuationPrefs
 import cn.kylebing.meifeng.wubi.data.RimeConfigDeploy
 import cn.kylebing.meifeng.wubi.data.RimeResourceDeployer
@@ -254,17 +259,17 @@ private fun LookPage() {
     var hdr by remember { mutableStateOf(KeyboardPrefs.hdrKeyPressEnabled) }
     var center by remember { mutableStateOf(KeyboardPrefs.centerCandidatesOnWideScreen) }
     var accent by remember { mutableStateOf(KeyboardPrefs.accentColorHex) }
-    var physical by remember { mutableStateOf(KeyboardPrefs.phonePhysicalStagger) }
+    var phoneLayout by remember { mutableStateOf(KeyboardPrefs.phoneLayout) }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            SettingsCard(title = "键位错位") {
-                PhoneStaggerSchemePicker(physical) {
-                    physical = it
-                    KeyboardPrefs.phonePhysicalStagger = it
+            SettingsCard(title = "键盘布局") {
+                PhoneLayoutSchemePicker(phoneLayout) {
+                    phoneLayout = it
+                    KeyboardPrefs.phoneLayout = it
                 }
                 Text(
-                    "系统式接近自带键盘：第二排半格错位，Shift 与回删同宽。实体错位按真实键盘相对第一排对齐，Shift 更窄；回删左边中文是「2」上屏第二候选，英文时邮箱为 @、其它为 .。重新打开键盘后生效。",
+                    "重新打开键盘后生效。",
                     Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -369,21 +374,22 @@ private fun LookPage() {
 }
 
 @Composable
-private fun PhoneStaggerSchemePicker(physical: Boolean, onChange: (Boolean) -> Unit) {
+private fun PhoneLayoutSchemePicker(layout: PhoneKeyboardLayout, onChange: (PhoneKeyboardLayout) -> Unit) {
     Column(Modifier.padding(vertical = 4.dp)) {
-        PhoneStaggerOption(false, "系统式", "接近系统键盘", physical, onChange)
-        PhoneStaggerOption(true, "实体错位", "对齐真实键盘", physical, onChange)
+        PhoneLayoutOption(PhoneKeyboardLayout.System, "系统式", layout, onChange)
+        PhoneLayoutOption(PhoneKeyboardLayout.Physical, "实体", layout, onChange)
+        PhoneLayoutOption(PhoneKeyboardLayout.BlackberryQ10, "Q10", layout, onChange)
     }
 }
 
 @Composable
-private fun PhoneStaggerOption(
-    option: Boolean,
+private fun PhoneLayoutOption(
+    option: PhoneKeyboardLayout,
     title: String,
-    subtitle: String,
-    physical: Boolean,
-    onChange: (Boolean) -> Unit
+    selected: PhoneKeyboardLayout,
+    onChange: (PhoneKeyboardLayout) -> Unit
 ) {
+    val on = selected == option
     Row(
         Modifier
             .fillMaxWidth()
@@ -391,28 +397,42 @@ private fun PhoneStaggerOption(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PhoneStaggerDiagram(option, Modifier.width(148.dp).height(74.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(title)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        RadioButton(selected = physical == option, onClick = { onChange(option) })
+        PhoneLayoutDiagram(
+            option,
+            Modifier
+                .height(70.dp)
+                .aspectRatio(10f / 4.4f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(
+                    if (on) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
+                    else Modifier
+                )
+                .padding(6.dp)
+        )
+        Text(
+            title,
+            Modifier.weight(1f).padding(horizontal = 12.dp),
+            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        )
+        RadioButton(selected = on, onClick = { onChange(option) })
     }
 }
 
 @Composable
-private fun PhoneStaggerDiagram(physical: Boolean, modifier: Modifier) {
+private fun PhoneLayoutDiagram(layout: PhoneKeyboardLayout, modifier: Modifier) {
     val special = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val key = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
-    Canvas(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
-        val gap = 1.6f
-        val unit = size.width / 10f
-        val rowH = maxOf((size.height - gap * 2) / 3f, 8f)
-        fun row(y: Float, pad: Float, widths: List<Float>, specials: Set<Int>) {
+    val labelColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+    Canvas(modifier) {
+        val gap = 1.4f
+        val unit = minOf(size.width / 10f, (size.height - gap * 3) / 4f)
+        val rowH = unit
+        val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = labelColor.toArgb()
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        fun row(y: Float, pad: Float, widths: List<Float>, labels: List<String>, specials: Set<Int>) {
             var x = pad * unit
             widths.forEachIndexed { i, w ->
                 drawRoundRect(
@@ -421,14 +441,49 @@ private fun PhoneStaggerDiagram(physical: Boolean, modifier: Modifier) {
                     size = Size((w * unit - 1.2f).coerceAtLeast(2f), rowH),
                     cornerRadius = CornerRadius(3f, 3f)
                 )
+                val label = labels.getOrNull(i).orEmpty()
+                if (label.isNotEmpty()) {
+                    titlePaint.textSize = if (i in specials) 18f else 16f
+                    drawIntoCanvas { c ->
+                        val cy = y + rowH / 2f - (titlePaint.descent() + titlePaint.ascent()) / 2f
+                        c.nativeCanvas.drawText(label, x + w * unit / 2f, cy, titlePaint)
+                    }
+                }
                 x += w * unit
             }
         }
-        row(0f, 0f, List(10) { 1f }, emptySet())
-        row(rowH + gap, if (physical) 0.28f else 0.5f, List(9) { 1f }, emptySet())
-        val zWidths = if (physical) listOf(0.87f) + List(8) { 1f } + listOf(1.13f)
-        else listOf(1.5f) + List(7) { 1f } + listOf(1.5f)
-        row((rowH + gap) * 2, 0f, zWidths, if (physical) setOf(0, 8, 9) else setOf(0, 8))
+        val q = "QWERTYUIOP".map { it.toString() }
+        row(0f, 0f, List(10) { 1f }, q, emptySet())
+        if (layout == PhoneKeyboardLayout.BlackberryQ10) {
+            row(
+                rowH + gap, 0f, List(10) { 1f },
+                "ASDFGHJKL".map { it.toString() } + "⌫", setOf(9)
+            )
+            row(
+                (rowH + gap) * 2, 0f, List(10) { 1f },
+                listOf("alt") + "ZXCVBNM".map { it.toString() } + listOf("$", "↵"),
+                setOf(0, 8, 9)
+            )
+            row(
+                (rowH + gap) * 3, 1f, listOf(1.2f, 1.2f, 3.2f, 1.2f, 1.2f),
+                listOf("⇧", "2", "", "sym", "中"), setOf(0, 1, 3, 4)
+            )
+        } else {
+            val physical = layout == PhoneKeyboardLayout.Physical
+            row(
+                rowH + gap, if (physical) 0.28f else 0.5f, List(9) { 1f },
+                "ASDFGHJKL".map { it.toString() }, emptySet()
+            )
+            val zWidths = if (physical) listOf(0.87f) + List(8) { 1f } + listOf(1.13f)
+            else listOf(1.5f) + List(7) { 1f } + listOf(1.5f)
+            val zLabels = if (physical) listOf("⇧") + "ZXCVBNM".map { it.toString() } + listOf("2", "⌫")
+            else listOf("⇧") + "ZXCVBNM".map { it.toString() } + "⌫"
+            row((rowH + gap) * 2, 0f, zWidths, zLabels, if (physical) setOf(0, 8, 9) else setOf(0, 8))
+            row(
+                (rowH + gap) * 3, 0f, listOf(1.4f, 1.1f, 5.2f, 2.1f),
+                listOf("123", "中", "", "⏎"), setOf(0, 1, 3)
+            )
+        }
     }
 }
 

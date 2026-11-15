@@ -1,7 +1,7 @@
 package cn.kylebing.meifeng.wubi.ime
 
 enum class KeyAction {
-    Character, Literal, Space, Return, Delete, Shift,
+    Character, Literal, Space, Return, Delete, Shift, Alt,
     SwitchLetters, SwitchNumbers, SwitchSymbols,
     ToggleLanguage, NextInput, Dismiss, Tab, SelectCandidate, Noop
 }
@@ -18,6 +18,7 @@ data class KeySpec(
     val special: Boolean = false,
     val showsPopup: Boolean = true,
     val secondary: String? = null,
+    val secondaryLeading: Boolean = false,
     val badge: String? = null,
     val bold: Boolean = false,
     val fill: KeyFill = KeyFill.Standard
