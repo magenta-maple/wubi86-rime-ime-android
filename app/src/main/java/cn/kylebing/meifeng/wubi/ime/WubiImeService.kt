@@ -445,9 +445,11 @@ class WubiImeService : InputMethodService(), KeyboardListener {
             return
         }
         engine.post {
+            val flushed = engine.flushUnmatchedIfNeeded()
             if (engine.isComposing) engine.clearComposition()
             val paint = engine.paint()
             handler.post {
+                if (!flushed.isNullOrEmpty()) insertCommitted(flushed)
                 applyPaint(paint)
                 if (shouldPunct(text)) applyPunct(text)
                 else if (keyboard.addWord) keyboard.appendAddWordText(text)
@@ -513,9 +515,21 @@ class WubiImeService : InputMethodService(), KeyboardListener {
                 }
                 return@post
             }
-            if (!composing && PunctuationPrefs.item(text) != null) {
-                handler.post { applyPunct(text) }
-                return@post
+            if (PunctuationPrefs.item(text) != null) {
+                val flushed = engine.flushUnmatchedIfNeeded()
+                if (flushed != null) {
+                    val paint = engine.paint()
+                    handler.post {
+                        if (flushed.isNotEmpty()) insertCommitted(flushed)
+                        applyPaint(paint)
+                        applyPunct(text)
+                    }
+                    return@post
+                }
+                if (!composing) {
+                    handler.post { applyPunct(text) }
+                    return@post
+                }
             }
             val ch = text.firstOrNull()
             if (ch != null && ch.isLetter() && ch.code < 127) {
@@ -656,7 +670,7 @@ class WubiImeService : InputMethodService(), KeyboardListener {
                 publish()
                 return@post
             }
-            if (engine.isComposing) {
+            if (engine.isComposing || engine.hasOverflow) {
                 val text = engine.commitRaw()
                 val paint = engine.paint()
                 handler.post {
@@ -702,7 +716,7 @@ class WubiImeService : InputMethodService(), KeyboardListener {
             return
         }
         engine.post {
-            if (engine.preedit().isNotEmpty()) {
+            if (engine.hasOverflow || engine.preedit().isNotEmpty()) {
                 engine.processDelete()
                 deliverCommit(false, "")
             } else if (addWord) {

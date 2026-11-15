@@ -22,6 +22,8 @@ class WubiEngine private constructor() {
         private set
 
     private var lastCommit: String = ""
+    /// 四码打满且无候选时，Rime 不再收字母；多出来的英文攒在这里，标点时一并上屏
+    private var unmatchedOverflow: String = ""
 
     fun post(block: () -> Unit) = RimeQueue.post(block)
 
@@ -58,6 +60,7 @@ class WubiEngine private constructor() {
         if (RimeNative.isStarted()) RimeNative.shutdown()
         isReady = false
         lastCommit = ""
+        unmatchedOverflow = ""
     }
 
     fun redeploy(): Boolean {
@@ -79,9 +82,11 @@ class WubiEngine private constructor() {
         if (!isReady) return false
         val c = ch.lowercaseChar()
         if (c !in 'a'..'z') return false
+        val before = rawInput()
         processKey(c.code)
         applyEmptyCodeClear()
         applyUniqueFourCodeSelect()
+        absorbRejectedLetter(c, before)
         return true
     }
 
@@ -91,6 +96,10 @@ class WubiEngine private constructor() {
     }
 
     fun processDelete(): Boolean {
+        if (unmatchedOverflow.isNotEmpty()) {
+            unmatchedOverflow = unmatchedOverflow.dropLast(1)
+            return true
+        }
         if (!isReady || preedit().isEmpty()) return false
         return processKey(0xff08)
     }
@@ -109,22 +118,51 @@ class WubiEngine private constructor() {
     }
 
     fun commitRaw(): String? {
-        if (!isReady) return null
-        val snap = RimeNative.context(takeCommit = false) ?: return null
-        if (!snap.composing && snap.preedit.isEmpty()) return null
-        val preedit = snap.preedit
-        processKey(0xff0d)
-        val committed = commitText()
-        if (!committed.isNullOrEmpty()) return committed
-        if (preedit.isNotEmpty()) {
-            clearComposition()
-            lastCommit = preedit
-            return preedit
+        val overflow = unmatchedOverflow
+        unmatchedOverflow = ""
+        if (!isReady) return overflow.ifEmpty { null }
+        val snap = RimeNative.context(takeCommit = false)
+        val composing = snap?.composing == true || !snap?.preedit.isNullOrEmpty()
+        if (!composing && overflow.isEmpty()) return null
+        val preedit = if (composing) typedCode(snap?.preedit.orEmpty()) else ""
+        if (composing) {
+            processKey(0xff0d)
+            val committed = commitText()
+            if (!committed.isNullOrEmpty()) {
+                val text = committed + overflow
+                lastCommit = text
+                return text
+            }
+            clearCompositionKeepingOverflow()
         }
-        return null
+        val combined = preedit + overflow
+        if (combined.isEmpty()) return null
+        lastCommit = combined
+        return combined
     }
 
+    fun flushUnmatchedIfNeeded(): String? {
+        if (!isUnmatched && unmatchedOverflow.isEmpty()) return null
+        return commitRaw() ?: ""
+    }
+
+    val hasOverflow: Boolean get() = unmatchedOverflow.isNotEmpty()
+
+    val isUnmatched: Boolean
+        get() {
+            if (!isReady) return false
+            val snap = RimeNative.context(takeCommit = false) ?: return false
+            if (!snap.composing && snap.preedit.isEmpty()) return false
+            if (DateTimeCandidates.candidates(snap.preedit) != null) return false
+            return snap.texts.isEmpty() && rimeCandidates().isEmpty()
+        }
+
     fun clearComposition() {
+        unmatchedOverflow = ""
+        clearCompositionKeepingOverflow()
+    }
+
+    private fun clearCompositionKeepingOverflow() {
         if (!isReady) return
         RimeNative.clearComposition()
     }
@@ -161,7 +199,7 @@ class WubiEngine private constructor() {
     fun paint(): CandidatePaint {
         if (!isReady) return CandidatePaint("", emptyList(), emptyList(), 0)
         val snap = RimeNative.context(takeCommit = false)
-        val preedit = snap?.preedit.orEmpty()
+        val preedit = displayPreedit(snap?.preedit.orEmpty())
         val rime = rimeCandidates()
         val special = DateTimeCandidates.candidates(preedit)
         if (special != null) {
@@ -214,7 +252,8 @@ class WubiEngine private constructor() {
         if (DateTimeCandidates.candidates(preedit) != null) return
         if (snap.texts.isNotEmpty()) return
         if (rimeCandidates().isNotEmpty()) return
-        clearComposition()
+        unmatchedOverflow = ""
+        clearCompositionKeepingOverflow()
     }
 
     private fun applyUniqueFourCodeSelect() {
@@ -231,6 +270,20 @@ class WubiEngine private constructor() {
     private fun typedCode(preedit: String): String {
         val typed = rawInput()
         return if (typed.isEmpty()) preedit else typed
+    }
+
+    private fun displayPreedit(preedit: String): String {
+        if (unmatchedOverflow.isEmpty()) return preedit
+        return typedCode(preedit) + unmatchedOverflow
+    }
+
+    private fun absorbRejectedLetter(letter: Char, beforeRaw: String) {
+        val after = rawInput()
+        if (after != beforeRaw) {
+            if (!isUnmatched) unmatchedOverflow = ""
+            return
+        }
+        if (isUnmatched) unmatchedOverflow += letter
     }
 
     private fun commentsFor(preedit: String, rime: List<EngineCandidate>): List<String> {
