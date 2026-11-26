@@ -22,6 +22,11 @@ object KeyboardPrefs {
         get() = if (!p.contains("keyboard.haptic.enabled")) true else p.getBoolean("keyboard.haptic.enabled", true)
         set(v) { p.edit().putBoolean("keyboard.haptic.enabled", v).apply() }
 
+    // 按键音（系统键盘音效），默认开，静音模式下不响
+    var keySoundEnabled: Boolean
+        get() = p.getBoolean("keyboard.sound.enabled", true)
+        set(v) { p.edit().putBoolean("keyboard.sound.enabled", v).apply() }
+
     var hapticIntensityLevel: Int
         get() {
             if (p.contains("keyboard.haptic.intensity.level")) {

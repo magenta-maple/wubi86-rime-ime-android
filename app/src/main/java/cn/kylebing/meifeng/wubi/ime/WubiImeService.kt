@@ -218,9 +218,13 @@ class WubiImeService : InputMethodService(), KeyboardListener {
         }
     }
 
-    override fun onTouchKey() {
+    override fun onTouchKey(sound: KeyClickSound) {
         if (KeyboardPrefs.hapticEnabled) {
             keyboard.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+        // 后台线程播放，不阻塞按键
+        if (KeyboardPrefs.keySoundEnabled) {
+            sound.play(this)
         }
     }
 
@@ -259,7 +263,7 @@ class WubiImeService : InputMethodService(), KeyboardListener {
         deleteRepeat = object : Runnable {
             override fun run() {
                 handleDelete()
-                onTouchKey()
+                onTouchKey(KeyClickSound.Delete)
                 handler.postDelayed(this, interval)
             }
         }

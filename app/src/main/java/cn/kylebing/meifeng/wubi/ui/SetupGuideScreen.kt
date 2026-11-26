@@ -96,6 +96,7 @@ import cn.kylebing.meifeng.wubi.data.PunctuationPrefs
 import cn.kylebing.meifeng.wubi.data.RimeConfigDeploy
 import cn.kylebing.meifeng.wubi.data.RimeResourceDeployer
 import cn.kylebing.meifeng.wubi.data.UserDictWriter
+import cn.kylebing.meifeng.wubi.ime.KeyClickSound
 import cn.kylebing.meifeng.wubi.lan.RimeFileSyncServer
 import cn.kylebing.meifeng.wubi.sync.CloudException
 import cn.kylebing.meifeng.wubi.sync.WubiCloudApi
@@ -252,6 +253,8 @@ private fun EnablePage() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LookPage() {
+    val context = LocalContext.current
+    var sound by remember { mutableStateOf(KeyboardPrefs.keySoundEnabled) }
     var haptic by remember { mutableStateOf(KeyboardPrefs.hapticEnabled) }
     var level by remember { mutableIntStateOf(KeyboardPrefs.hapticIntensityLevel) }
     var hold by remember { mutableIntStateOf(KeyboardPrefs.keyPressHoldMillis) }
@@ -295,6 +298,15 @@ private fun LookPage() {
         }
         item {
             SettingsCard(title = "触感") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("按键音")
+                    Switch(sound, {
+                        sound = it
+                        KeyboardPrefs.keySoundEnabled = it
+                        // 打开时试听一下系统按键音
+                        if (it) KeyClickSound.Standard.play(context)
+                    })
+                }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("按键震动")
                     Switch(haptic, {

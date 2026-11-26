@@ -18,7 +18,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 interface KeyboardListener {
-    fun onTouchKey()
+    // 触点落下即反馈；sound 按按键类型选系统音效
+    fun onTouchKey(sound: KeyClickSound = KeyClickSound.Standard)
     fun onKey(spec: KeySpec)
     fun onDeleteRepeatStart()
     fun onDeleteRepeatStop()
@@ -1674,8 +1675,8 @@ class KeyboardView(context: Context) : View(context) {
                 keyDownY = y
                 flickSecondary = false
                 if (idx >= 0) {
-                    listener?.onTouchKey()
                     val spec = keys[idx].spec
+                    listener?.onTouchKey(KeyClickSound.of(spec.action))
                     altHoldFired = false
                     altConsumedPress = consumeAltIfNeeded(spec)
                     if (!altConsumedPress) {
