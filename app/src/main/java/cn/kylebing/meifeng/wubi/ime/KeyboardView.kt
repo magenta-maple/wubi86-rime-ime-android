@@ -1287,7 +1287,8 @@ class KeyboardView(context: Context) : View(context) {
             val fill = RectF(rect.left + dp(2f), rect.top + dp(8f), rect.right - dp(2f), rect.bottom - dp(8f))
             if (i in pickSelected) {
                 paint.style = Paint.Style.FILL
-                paint.color = theme.accent
+                // 已选字固定眉峰红，不跟可配置强调色
+                paint.color = KeyboardTheme.accentRed
                 canvas.drawRoundRect(fill, dp(8f), dp(8f), paint)
                 textPaint.color = android.graphics.Color.WHITE
             } else {

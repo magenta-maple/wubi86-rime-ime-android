@@ -202,8 +202,20 @@ class WubiImeService : InputMethodService(), KeyboardListener {
         if (keyboard.addWord) keyboard.endAddWord()
         keyboard.setEnglishMode(wantsEnglish)
         engine.post {
-            if (engine.isComposing) engine.clearComposition()
-            publish()
+            // 切到英文时编码上屏；切回中文一般无组字
+            if (wantsEnglish && (engine.isComposing || engine.hasOverflow)) {
+                val text = engine.commitRaw()
+                val paint = engine.paint()
+                handler.post {
+                    if (!text.isNullOrEmpty()) insertCommitted(text)
+                    applyPaint(paint)
+                }
+            } else if (engine.isComposing) {
+                engine.clearComposition()
+                publish()
+            } else {
+                publish()
+            }
         }
     }
 
@@ -237,8 +249,17 @@ class WubiImeService : InputMethodService(), KeyboardListener {
             KeyAction.Return -> handleReturn()
             KeyAction.Delete -> handleDelete()
             KeyAction.ToggleLanguage -> engine.post {
-                if (engine.isComposing) engine.clearComposition()
-                publish()
+                // 切英文时把未完成的编码上屏，而不是丢掉
+                if (engine.isComposing || engine.hasOverflow) {
+                    val text = engine.commitRaw()
+                    val paint = engine.paint()
+                    handler.post {
+                        if (!text.isNullOrEmpty()) insertCommitted(text)
+                        applyPaint(paint)
+                    }
+                } else {
+                    publish()
+                }
             }
             KeyAction.NextInput -> switchToNextInput()
             KeyAction.Dismiss -> requestHideSelf(0)

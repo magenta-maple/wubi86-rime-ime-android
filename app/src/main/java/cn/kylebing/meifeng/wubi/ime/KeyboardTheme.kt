@@ -24,6 +24,9 @@ data class KeyboardTheme(
     val popupFill: Int
 ) {
     companion object {
+        // 品牌默认红 #F95353（选字造词已选底等，不跟可配置强调色）
+        val accentRed: Int = Color.parseColor("#${KeyboardPrefs.DEFAULT_ACCENT_HEX}")
+
         fun current(context: Context): KeyboardTheme {
             val night = (context.resources.configuration.uiMode and
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
