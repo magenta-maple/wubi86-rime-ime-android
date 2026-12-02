@@ -5,7 +5,10 @@ import android.graphics.Color
 /** 键盘偏好，与 iOS KeyboardPrefs 同一套键名和默认值 */
 object KeyboardPrefs {
     const val DEFAULT_ACCENT_HEX = "F95353"
-    const val HAPTIC_MAX = 4
+    /** 震动力度最大档：0 极轻 / 1 系统 / 2 轻 / 3 中 / 4 重 / 5 极重 */
+    const val HAPTIC_MAX = 5
+    private const val HAPTIC_SCHEMA_KEY = "keyboard.haptic.intensity.schema"
+    private const val HAPTIC_SCHEMA_CURRENT = 2
     const val KEY_PRESS_HOLD_MAX_MS = 400
     const val KEY_PRESS_HOLD_DEFAULT_MS = 80
     const val DELETE_REPEAT_MAX = 4
@@ -29,26 +32,48 @@ object KeyboardPrefs {
 
     var hapticIntensityLevel: Int
         get() {
+            migrateHapticSchemaIfNeeded()
             if (p.contains("keyboard.haptic.intensity.level")) {
                 return p.getInt("keyboard.haptic.intensity.level", 1).coerceIn(0, HAPTIC_MAX)
             }
+            // 默认「系统」
             return 1
         }
-        set(v) { p.edit().putInt("keyboard.haptic.intensity.level", v.coerceIn(0, HAPTIC_MAX)).apply() }
+        set(v) {
+            p.edit()
+                .putInt("keyboard.haptic.intensity.level", v.coerceIn(0, HAPTIC_MAX))
+                .putInt(HAPTIC_SCHEMA_KEY, HAPTIC_SCHEMA_CURRENT)
+                .apply()
+        }
+
+    // 五档 → 六档：在「轻」前插入「系统」，原 1…4 整体右移
+    private fun migrateHapticSchemaIfNeeded() {
+        val schema = p.getInt(HAPTIC_SCHEMA_KEY, 0)
+        if (schema >= HAPTIC_SCHEMA_CURRENT) return
+        val edit = p.edit()
+        if (p.contains("keyboard.haptic.intensity.level")) {
+            val old = p.getInt("keyboard.haptic.intensity.level", 1)
+            val mapped = if (old >= 1) (old + 1).coerceAtMost(HAPTIC_MAX) else 0
+            edit.putInt("keyboard.haptic.intensity.level", mapped)
+        }
+        edit.putInt(HAPTIC_SCHEMA_KEY, HAPTIC_SCHEMA_CURRENT).apply()
+    }
 
     fun hapticIntensity(level: Int = hapticIntensityLevel): Float = when (level.coerceIn(0, HAPTIC_MAX)) {
-        0 -> 0.28f
-        1 -> 0.45f
-        3 -> 0.88f
-        4 -> 1.0f
+        0 -> 0.22f
+        1 -> 0.52f
+        2 -> 0.40f
+        4 -> 0.88f
+        5 -> 1.0f
         else -> 0.68f
     }
 
     fun hapticTitle(level: Int = hapticIntensityLevel): String = when (level.coerceIn(0, HAPTIC_MAX)) {
         0 -> "极轻"
-        1 -> "轻"
-        3 -> "重"
-        4 -> "极重"
+        1 -> "系统"
+        2 -> "轻"
+        4 -> "重"
+        5 -> "极重"
         else -> "中"
     }
 

@@ -2,16 +2,22 @@ package cn.kylebing.meifeng.wubi.ime
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
 import android.view.View
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
+import cn.kylebing.meifeng.wubi.R
 import cn.kylebing.meifeng.wubi.data.KeyboardPrefs
 import cn.kylebing.meifeng.wubi.data.PhoneKeyboardLayout
 import kotlin.math.max
@@ -172,6 +178,7 @@ class KeyboardView(context: Context) : View(context) {
     private var holdRunnable: Runnable? = null
     private val face = RectF()
     private val shadow = RectF()
+    private val glyphBounds = Rect()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -515,6 +522,7 @@ class KeyboardView(context: Context) : View(context) {
         val upper = if (english) shift || caps else true
         val bold = !english && (shift || caps)
         val physical = usesPhysical
+        // 系统式 / 实体：上划小字一律右上；左右分边只在 Q10
         fun chars(s: String) = s.map { c ->
             val raw = c.toString()
             val text = if (upper) raw.uppercase() else raw.lowercase()
@@ -541,12 +549,33 @@ class KeyboardView(context: Context) : View(context) {
         )
     }
 
+    // 字母上划快捷：顶排数字，其余常用符号（中英标点随模式），对齐 iOS
     private fun letterFlickSecondary(letter: String): String? = when (letter.lowercase()) {
-        "s" -> "$"
-        "p" -> "@"
-        "v" -> "?"
-        "b" -> "!"
-        "n" -> ","
+        "q" -> "1"
+        "w" -> "2"
+        "e" -> "3"
+        "r" -> "4"
+        "t" -> "5"
+        "y" -> "6"
+        "u" -> "7"
+        "i" -> "8"
+        "o" -> "9"
+        "p" -> "0"
+        "a" -> "@"
+        "s" -> "#"
+        "d" -> "$"
+        "f" -> "%"
+        "g" -> "&"
+        "h" -> "*"
+        "j" -> "("
+        "k" -> ")"
+        "l" -> if (english) "/" else "、"
+        "z" -> if (english) "-" else "—"
+        "x" -> if (english) "_" else "……"
+        "c" -> if (english) ":" else "："
+        "v" -> if (english) "?" else "？"
+        "b" -> if (english) "!" else "！"
+        "n" -> if (english) "," else "，"
         "m" -> if (english) "." else "。"
         else -> null
     }
@@ -673,22 +702,28 @@ class KeyboardView(context: Context) : View(context) {
             special = true,
             showsPopup = false
         )
-        val lang = if (english) "英" else "中"
-        return if (physical) {
-            listOf(
-                c(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
-                c(listOf("-", "/", ":", ";", "(", ")", "$", "&", "@")),
-                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'", "\"")) + listOf(phoneDeleteKey()),
-                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
-            )
+        // 顶排保留数字；下方放字母上划没有的常用符号。「.」「:」留本页方便连输。
+        val row2: List<String>
+        val row3: List<String>
+        val row3Extra: String
+        if (english) {
+            row2 = listOf("[", "]", "{", "}", "<", ">", "=", "+", ":")
+            row3 = listOf("\\", "|", ";", "\"", "'", "~", ".")
+            row3Extra = "^"
         } else {
-            listOf(
-                c(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
-                c(listOf("-", "/", ":", ";", "(", ")", "$", "&", "@", "\"")),
-                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'")) + listOf(phoneDeleteKey()),
-                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
-            )
+            row2 = listOf("【", "】", "《", "》", "（", "）", "「", "」", ":")
+            row3 = listOf("『", "』", "“", "”", "；", "·", ".")
+            row3Extra = "‘"
         }
+        val lang = if (english) "英" else "中"
+        val third = listOf(switchKey) + c(row3) +
+            if (physical) c(listOf(row3Extra)) + listOf(phoneDeleteKey()) else listOf(phoneDeleteKey())
+        return listOf(
+            c(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
+            c(row2),
+            third,
+            bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
+        )
     }
 
     private fun symbolLayout(): List<List<KeySpec>> {
@@ -701,22 +736,19 @@ class KeyboardView(context: Context) : View(context) {
             special = true,
             showsPopup = false
         )
+        // 只放字母上划与数字页没有的符号
+        val row1 = listOf("€", "£", "¥", "¢", "℃", "°", "©", "®", "™", "§")
+        val row2 = listOf("¶", "※", "☆", "★", "←", "→", "↑", "↓", "〈")
+        val row3 = listOf("〉", "×", "÷", "√", "∞", "±", "≠")
         val lang = if (english) "英" else "中"
-        return if (physical) {
-            listOf(
-                c(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=")),
-                c(listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥")),
-                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'", "•")) + listOf(phoneDeleteKey()),
-                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
-            )
-        } else {
-            listOf(
-                c(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=")),
-                c(listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•")),
-                listOf(switchKey) + c(listOf(".", ",", "?", "!", "'")) + listOf(phoneDeleteKey()),
-                bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
-            )
-        }
+        val third = listOf(switchKey) + c(row3) +
+            if (physical) c(listOf("≤")) + listOf(phoneDeleteKey()) else listOf(phoneDeleteKey())
+        return listOf(
+            c(row1),
+            c(row2),
+            third,
+            bottom(KeySpec("ABC", KeyAction.SwitchLetters, widthFactor = 1.4f, special = true, showsPopup = false), lang)
+        )
     }
 
     private fun bottom(leading: KeySpec, lang: String): List<KeySpec> {
@@ -818,25 +850,15 @@ class KeyboardView(context: Context) : View(context) {
                         else -> 22f
                     }
                 )
-                val cy = face.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
-                canvas.drawText(title, face.centerX(), cy, textPaint)
+                // 按字形墨迹居中，避免符号页标点因字框不对称看起来偏了
+                drawGlyphCentered(canvas, title, face.centerX(), face.centerY(), textPaint)
                 val secondary = spec.secondary
                 if (!secondary.isNullOrEmpty()) {
-                    textPaint.textAlign = if (spec.secondaryLeading) Paint.Align.LEFT else Paint.Align.RIGHT
-                    textPaint.textSize = KeyboardTheme.dp(context, 11f)
+                    // 再小一号；按符号墨迹贴顶，不按字行高基线
+                    textPaint.textSize = KeyboardTheme.dp(context, 11f) - 4f
                     textPaint.alpha = if (pressed && flickSecondary) 50 else 102
-                    val sx = if (spec.secondaryLeading) {
-                        face.left + KeyboardTheme.dp(context, 4f)
-                    } else {
-                        face.right - KeyboardTheme.dp(context, 4f)
-                    }
-                    canvas.drawText(
-                        secondary,
-                        sx,
-                        face.top + KeyboardTheme.dp(context, 13f),
-                        textPaint
-                    )
-                    textPaint.textAlign = Paint.Align.CENTER
+                    // Q10 按列左右上角；系统式 / 实体一律右上
+                    drawFlickSecondary(canvas, secondary, face, cornerLeading = spec.secondaryLeading)
                     textPaint.alpha = if (disabled) 90 else 255
                 }
             }
@@ -851,6 +873,33 @@ class KeyboardView(context: Context) : View(context) {
                 paint
             )
         }
+    }
+
+    /** 按字形墨迹盒把文字中心落到 (cx, cy)，不跟 ascent/descent 字行框 */
+    private fun drawGlyphCentered(canvas: Canvas, text: String, cx: Float, cy: Float, paint: Paint) {
+        paint.getTextBounds(text, 0, text.length, glyphBounds)
+        val old = paint.textAlign
+        paint.textAlign = Paint.Align.LEFT
+        val inkCx = (glyphBounds.left + glyphBounds.right) / 2f
+        val inkCy = (glyphBounds.top + glyphBounds.bottom) / 2f
+        canvas.drawText(text, cx - inkCx, cy - inkCy, paint)
+        paint.textAlign = old
+    }
+
+    /** 字母上划小符号：按墨迹贴顶；左半左上、右半右上 */
+    private fun drawFlickSecondary(canvas: Canvas, text: String, face: RectF, cornerLeading: Boolean) {
+        textPaint.getTextBounds(text, 0, text.length, glyphBounds)
+        val pad = KeyboardTheme.dp(context, 3f)
+        val old = textPaint.textAlign
+        textPaint.textAlign = Paint.Align.LEFT
+        val baselineY = face.top + pad - glyphBounds.top
+        val baselineX = if (cornerLeading) {
+            face.left + pad - glyphBounds.left
+        } else {
+            face.right - pad - glyphBounds.right
+        }
+        canvas.drawText(text, baselineX, baselineY, textPaint)
+        textPaint.textAlign = old
     }
 
     // iOS PopupPreviewView：键上方红三角指向被按键
@@ -894,26 +943,22 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    // design-files/icons/icons/backspace.svg；亮色黑 / 暗色白
+    private val backspaceIcon: Drawable by lazy {
+        AppCompatResources.getDrawable(context, R.drawable.ic_backspace)!!.mutate()
+    }
+
     private fun drawDeleteIcon(canvas: Canvas, face: RectF) {
-        val cx = face.centerX()
-        val cy = face.centerY()
-        val w = KeyboardTheme.dp(context, 20f)
-        val h = KeyboardTheme.dp(context, 12f)
-        path.reset()
-        path.moveTo(cx - w / 2 + KeyboardTheme.dp(context, 4f), cy - h / 2)
-        path.lineTo(cx + w / 2, cy - h / 2)
-        path.lineTo(cx + w / 2, cy + h / 2)
-        path.lineTo(cx - w / 2 + KeyboardTheme.dp(context, 4f), cy + h / 2)
-        path.lineTo(cx - w / 2, cy)
-        path.close()
-        iconPaint.color = theme.title
-        iconPaint.strokeWidth = KeyboardTheme.dp(context, 1.6f)
-        iconPaint.style = Paint.Style.STROKE
-        canvas.drawPath(path, iconPaint)
-        // X
-        val x = KeyboardTheme.dp(context, 3.5f)
-        canvas.drawLine(cx - x + 2, cy - x, cx + x + 2, cy + x, iconPaint)
-        canvas.drawLine(cx - x + 2, cy + x, cx + x + 2, cy - x, iconPaint)
+        // 源图 60×50，键面约 22×18
+        val h = KeyboardTheme.dp(context, 18f)
+        val w = h * 60f / 50f
+        val left = (face.centerX() - w / 2f).toInt()
+        val top = (face.centerY() - h / 2f).toInt()
+        val color = theme.title
+        val icon = backspaceIcon
+        DrawableCompat.setTint(icon, color)
+        icon.setBounds(left, top, left + w.toInt(), top + h.toInt())
+        icon.draw(canvas)
     }
 
     private fun drawGlobeIcon(canvas: Canvas, face: RectF) {
@@ -1350,32 +1395,27 @@ class KeyboardView(context: Context) : View(context) {
         textPaint.typeface = Typeface.DEFAULT
     }
 
-    // 展开/收起：对角双向箭头
+    // design-files/icons/expand.svg；亮色黑字 / 暗色白字，收起时旋转 180°
+    private val expandIcon: Drawable by lazy {
+        AppCompatResources.getDrawable(context, R.drawable.ic_expand)!!.mutate()
+    }
+
     private fun drawExpandGlyph(canvas: Canvas, rect: RectF, enabled: Boolean) {
-        iconPaint.color = theme.title
-        iconPaint.alpha = if (enabled) 255 else 90
-        iconPaint.strokeWidth = dp(1.7f)
-        iconPaint.style = Paint.Style.STROKE
+        val size = dp(15f)
         val cx = rect.centerX()
         val cy = rect.centerY()
-        val arm = dp(4.5f)
-        val tip = dp(3.2f)
-        if (expandVisible) {
-            canvas.drawLine(cx - arm, cy - arm, cx - tip, cy - tip, iconPaint)
-            canvas.drawLine(cx - arm, cy - arm, cx - arm, cy - tip, iconPaint)
-            canvas.drawLine(cx - arm, cy - arm, cx - tip, cy - arm, iconPaint)
-            canvas.drawLine(cx + arm, cy + arm, cx + tip, cy + tip, iconPaint)
-            canvas.drawLine(cx + arm, cy + arm, cx + arm, cy + tip, iconPaint)
-            canvas.drawLine(cx + arm, cy + arm, cx + tip, cy + arm, iconPaint)
-        } else {
-            canvas.drawLine(cx - tip, cy - tip, cx - arm, cy - arm, iconPaint)
-            canvas.drawLine(cx - arm, cy - arm, cx - arm, cy - tip, iconPaint)
-            canvas.drawLine(cx - arm, cy - arm, cx - tip, cy - arm, iconPaint)
-            canvas.drawLine(cx + tip, cy + tip, cx + arm, cy + arm, iconPaint)
-            canvas.drawLine(cx + arm, cy + arm, cx + arm, cy + tip, iconPaint)
-            canvas.drawLine(cx + arm, cy + arm, cx + tip, cy + arm, iconPaint)
-        }
-        iconPaint.alpha = 255
+        val left = (cx - size / 2f).toInt()
+        val top = (cy - size / 2f).toInt()
+        val color = theme.title
+        val tint = Color.argb(if (enabled) 255 else 90, Color.red(color), Color.green(color), Color.blue(color))
+        val icon = expandIcon
+        DrawableCompat.setTint(icon, tint)
+        icon.setBounds(left, top, left + size.toInt(), top + size.toInt())
+        val save = canvas.save()
+        // 展开态显示收起方向（与 iOS SF Symbol 翻转一致）
+        if (expandVisible) canvas.rotate(180f, cx, cy)
+        icon.draw(canvas)
+        canvas.restoreToCount(save)
     }
 
     private fun drawSameCode(canvas: Canvas) {

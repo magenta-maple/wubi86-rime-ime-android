@@ -97,6 +97,7 @@ import cn.kylebing.meifeng.wubi.data.RimeConfigDeploy
 import cn.kylebing.meifeng.wubi.data.RimeResourceDeployer
 import cn.kylebing.meifeng.wubi.data.UserDictWriter
 import cn.kylebing.meifeng.wubi.ime.KeyClickSound
+import cn.kylebing.meifeng.wubi.ime.KeyHaptic
 import cn.kylebing.meifeng.wubi.lan.RimeFileSyncServer
 import cn.kylebing.meifeng.wubi.sync.CloudException
 import cn.kylebing.meifeng.wubi.sync.WubiCloudApi
@@ -318,13 +319,24 @@ private fun LookPage() {
                 Slider(
                     value = level.toFloat(),
                     onValueChange = {
-                        level = it.toInt()
-                        KeyboardPrefs.hapticIntensityLevel = level
+                        val next = it.toInt()
+                        if (next != level) {
+                            level = next
+                            KeyboardPrefs.hapticIntensityLevel = next
+                            // 拖到哪一档就震一下对应力度，方便当场对比
+                            if (haptic) KeyHaptic.preview(context, next)
+                        }
                     },
-                    valueRange = 0f..4f,
-                    steps = 3,
+                    valueRange = 0f..KeyboardPrefs.HAPTIC_MAX.toFloat(),
+                    steps = KeyboardPrefs.HAPTIC_MAX - 1,
                     enabled = haptic,
-                    modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp)
+                )
+                Text(
+                    "按键音使用系统输入法自带音效，静音模式下不响。「系统」档接近系统输入法按键震感。",
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

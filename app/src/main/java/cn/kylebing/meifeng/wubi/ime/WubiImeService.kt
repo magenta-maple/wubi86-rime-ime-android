@@ -231,9 +231,7 @@ class WubiImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onTouchKey(sound: KeyClickSound) {
-        if (KeyboardPrefs.hapticEnabled) {
-            keyboard.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-        }
+        KeyHaptic.tap(keyboard)
         // 后台线程播放，不阻塞按键
         if (KeyboardPrefs.keySoundEnabled) {
             sound.play(this)
