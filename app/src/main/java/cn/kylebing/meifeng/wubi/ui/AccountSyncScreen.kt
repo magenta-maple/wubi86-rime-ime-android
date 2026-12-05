@@ -421,6 +421,57 @@ private fun relativeTime(at: Long): String {
     }
 }
 
+private fun formatSessionTime(raw: String): String {
+    val text = raw.trim()
+    if (text.length >= 19 && text[4] == '-' && text[10] == ' ') return text.take(16)
+    return text
+}
+
+private fun formatSessionRelative(raw: String): String? {
+    val at = parseSessionMillis(raw) ?: return raw.trim().ifEmpty { null }
+    return relativeTime(at)
+}
+
+private fun parseSessionMillis(raw: String): Long? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    for (pattern in arrayOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm")) {
+        val millis = runCatching {
+            val fmt = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+            fmt.isLenient = false
+            fmt.parse(text)?.time
+        }.getOrNull()
+        if (millis != null) return millis
+    }
+    return text.toLongOrNull()
+}
+
+@Composable
+private fun SessionTimeRow(label: String, absolute: String, relative: String?, modifier: Modifier = Modifier) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(56.dp)
+        )
+        Text(
+            absolute,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+        )
+        if (!relative.isNullOrEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                relative,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            )
+        }
+    }
+}
+
 @Composable
 fun AccountAvatar(urlString: String, size: androidx.compose.ui.unit.Dp) {
     var bitmap by remember(urlString) { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -466,6 +517,12 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
     var avatar by remember { mutableStateOf(account?.avatar.orEmpty()) }
     var confirm by remember { mutableStateOf<AccountConfirm?>(null) }
     var confirmEmail by remember { mutableStateOf("") }
+    var longLived by remember { mutableStateOf(WubiCloudConfig.longLivedLogin) }
+    var sessions by remember { mutableStateOf<List<WubiCloudApi.DeviceSession>>(emptyList()) }
+    var sessionsLoading by remember { mutableStateOf(false) }
+    var sessionsError by remember { mutableStateOf<String?>(null) }
+    var sessionsReload by remember { mutableIntStateOf(0) }
+    var revokeTarget by remember { mutableStateOf<WubiCloudApi.DeviceSession?>(null) }
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
 
@@ -473,6 +530,24 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
         val url = withContext(Dispatchers.IO) { runCatching { WubiCloudApi.refreshStoredAvatar() }.getOrDefault("") }
         account = WubiCloudConfig.userInfo
         if (url.isNotEmpty()) avatar = url
+    }
+
+    LaunchedEffect(account?.uid, account?.isLoggedIn, sessionsReload) {
+        if (account?.isLoggedIn != true) {
+            sessions = emptyList()
+            sessionsError = null
+            sessionsLoading = false
+            return@LaunchedEffect
+        }
+        sessionsLoading = true
+        val result = withContext(Dispatchers.IO) { runCatching { WubiCloudApi.listSessions() } }
+        sessionsLoading = false
+        result.onSuccess {
+            sessions = it
+            sessionsError = null
+        }.onFailure {
+            sessionsError = it.message ?: "获取登录设备失败"
+        }
     }
 
     fun showStatus(message: String, scopeName: String, isError: Boolean) {
@@ -547,6 +622,24 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("长期保持登录")
+                        Text(
+                            "开启后直到修改密码前保持登录；关闭后登录凭证会过期。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(longLived, {
+                        longLived = it
+                        WubiCloudConfig.longLivedLogin = it
+                    })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(enabled = !busy, onClick = {
                         val mail = email.trim()
@@ -559,7 +652,7 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
                         busy = true
                         scope.launch {
                             val result = withContext(Dispatchers.IO) {
-                                runCatching { WubiCloudApi.login(mail, password, baseURL) }
+                                runCatching { WubiCloudApi.login(mail, password, baseURL, longLived) }
                             }
                             busy = false
                             result.onSuccess { info ->
@@ -567,6 +660,7 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
                                 password = ""
                                 avatar = info.avatar
                                 showStatus("登录成功", "account", false)
+                                sessionsReload++
                                 onChanged()
                                 if (avatar.isEmpty()) {
                                     val url = withContext(Dispatchers.IO) { runCatching { WubiCloudApi.refreshStoredAvatar() }.getOrDefault("") }
@@ -615,6 +709,49 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
         val user = account
         if (user != null && user.isLoggedIn) {
             item {
+                SettingsCard(title = "登录设备") {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(
+                            "这些设备正在使用当前账号，可远程退出。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (statusScope == "sessions" && status != null) {
+                            Text(
+                                status!!,
+                                Modifier.padding(top = 4.dp),
+                                color = if (statusError) MaterialTheme.colorScheme.error else Color(0xFF34C759),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        when {
+                            sessionsLoading && sessions.isEmpty() -> Text(
+                                "正在获取登录设备…",
+                                Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            sessionsError != null && sessions.isEmpty() -> Text(
+                                sessionsError!!,
+                                Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            sessions.isEmpty() -> Text(
+                                "暂无登录设备",
+                                Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    sessions.forEachIndexed { index, item ->
+                        if (index > 0) HorizontalDivider()
+                        DeviceSessionRow(item, enabled = !busy) { revokeTarget = item }
+                    }
+                }
+            }
+            item {
                 SettingsCard(title = "账号数据") {
                 TextButton(enabled = !busy, onClick = { confirmEmail = ""; confirm = AccountConfirm.ClearSync }) {
                     Text("删除线上同步数据", color = MaterialTheme.colorScheme.error)
@@ -631,6 +768,46 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
                 }
             }
         }
+    }
+
+    val kicking = revokeTarget
+    if (kicking != null) {
+        val name = kicking.deviceName.ifEmpty { clientLabel(kicking.client).ifEmpty { "未知设备" } }
+        AlertDialog(
+            onDismissRequest = { revokeTarget = null },
+            title = { Text(if (kicking.current) "退出本机" else "退出该设备") },
+            text = { Text("确定退出「$name」？该设备需要重新登录。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = kicking
+                    revokeTarget = null
+                    busy = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { WubiCloudApi.revokeSession(target.id) }
+                        }
+                        busy = false
+                        result.onSuccess { message ->
+                            if (target.current) {
+                                WubiCloudConfig.logout()
+                                account = null
+                                password = ""
+                                avatar = ""
+                                sessions = emptyList()
+                                onChanged()
+                                showStatus(message, "account", false)
+                            } else {
+                                sessions = sessions.filter { it.id != target.id }
+                                showStatus(message, "sessions", false)
+                            }
+                        }.onFailure {
+                            showStatus(it.message ?: "退出登录失败", "sessions", true)
+                        }
+                    }
+                }) { Text(if (kicking.current) "退出本机" else "退出该设备", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { revokeTarget = null }) { Text("取消") } }
+        )
     }
 
     val pending = confirm
@@ -692,6 +869,89 @@ fun SyncAccountScreen(onChanged: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirm = null; confirmEmail = "" }) { Text("取消") } }
         )
     }
+}
+
+@Composable
+private fun DeviceSessionRow(item: WubiCloudApi.DeviceSession, enabled: Boolean, onRevoke: () -> Unit) {
+    val name = item.deviceName.ifEmpty { clientLabel(item.client).ifEmpty { "未知设备" } }
+    val platform = buildList {
+        val client = clientLabel(item.client)
+        if (client.isNotEmpty() && client != name) add(client)
+        if (item.ip.isNotEmpty()) add(item.ip)
+    }.joinToString(" · ")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                name,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+                maxLines = 2
+            )
+            if (item.current) {
+                SessionChip("本机")
+            }
+            if (item.longLived) {
+                Spacer(Modifier.width(6.dp))
+                SessionChip("长期")
+            }
+        }
+        if (platform.isNotEmpty()) {
+            Text(platform, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+        if (item.createdAt.isNotEmpty()) {
+            SessionTimeRow(
+                label = "登录",
+                absolute = formatSessionTime(item.createdAt),
+                relative = formatSessionRelative(item.createdAt),
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        if (item.lastUsedAt.isNotEmpty()) {
+            SessionTimeRow(
+                label = "最近使用",
+                absolute = formatSessionTime(item.lastUsedAt),
+                relative = formatSessionRelative(item.lastUsedAt),
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        if (!item.longLived) {
+            if (item.expiresAt.isNotEmpty()) {
+                SessionTimeRow(
+                    label = "到期",
+                    absolute = formatSessionTime(item.expiresAt),
+                    relative = null,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            } else {
+                Text("会过期", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        TextButton(enabled = enabled, onClick = onRevoke, modifier = Modifier.padding(top = 4.dp)) {
+            Text(if (item.current) "退出本机" else "退出此设备", color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun SessionChip(text: String) {
+    Text(
+        text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall,
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+private fun clientLabel(client: String) = when (client) {
+    "wubi86-android" -> "Android 输入法"
+    "wubi86-windows" -> "Windows 输入法"
+    "wubi86-macos" -> "macOS 输入法"
+    "wubi86-ios" -> "iOS 输入法"
+    "wubi-dict-editor" -> "码表助手"
+    "ios-wubi-manager" -> "注册管理"
+    else -> client
 }
 
 @Composable

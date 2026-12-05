@@ -74,6 +74,11 @@ object WubiCloudConfig {
         get() = p.getLong("wubi.cloud.lastSyncAt", 0L)
         set(v) { p.edit().putLong("wubi.cloud.lastSyncAt", v).apply() }
 
+    // 登录时是否申请长期凭证。关闭后本次登录会过期
+    var longLivedLogin: Boolean
+        get() = p.getBoolean("wubi.cloud.longLived", true)
+        set(v) { p.edit().putBoolean("wubi.cloud.longLived", v).apply() }
+
     // 扩展词库上次从线上覆盖的时间，0 表示还没有
     var lastExtraPullAt: Long
         get() = p.getLong("wubi.cloud.lastExtraPullAt", 0L)

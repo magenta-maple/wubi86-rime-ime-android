@@ -1,5 +1,6 @@
 package cn.kylebing.meifeng.wubi.sync
 
+import android.os.Build
 import cn.kylebing.meifeng.wubi.data.UserDictDocument
 import cn.kylebing.meifeng.wubi.data.UserDictEntry
 import cn.kylebing.meifeng.wubi.data.UserDictGroup
@@ -27,10 +28,31 @@ object WubiCloudApi {
         val id: Int = 0
     )
 
-    fun login(email: String, password: String, baseURL: String = WubiCloudConfig.baseURL): WubiCloudUserInfo {
+    // GET user/sessions 的一条登录设备
+    data class DeviceSession(
+        val id: Int,
+        val client: String,
+        val deviceName: String,
+        val ip: String,
+        val longLived: Boolean,
+        val createdAt: String,
+        val lastUsedAt: String,
+        val expiresAt: String,
+        val current: Boolean
+    )
+
+    fun login(
+        email: String,
+        password: String,
+        baseURL: String = WubiCloudConfig.baseURL,
+        longLived: Boolean = true
+    ): WubiCloudUserInfo {
         val conn = request("POST", url(baseURL, "user/login"), json = JSONObject().apply {
             put("email", email)
             put("password", password)
+            put("long_lived", longLived)
+            put("client", "wubi86-android")
+            put("device_name", Build.MODEL)
         })
         val root = JSONObject(conn)
         if (!root.optBoolean("success")) {
@@ -53,6 +75,50 @@ object WubiCloudApi {
         WubiCloudConfig.baseURL = baseURL
         WubiCloudConfig.userInfo = info
         return info
+    }
+
+    // GET user/sessions，data.list
+    fun listSessions(user: WubiCloudUserInfo? = WubiCloudConfig.userInfo): List<DeviceSession> {
+        val u = user ?: throw CloudException("未登录，请先登录")
+        val raw = request("GET", url(WubiCloudConfig.baseURL, "user/sessions"), user = u)
+        val root = JSONObject(raw)
+        if (!root.optBoolean("success")) throw CloudException(root.optString("message", "获取登录设备失败"))
+        val arr = root.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        val out = ArrayList<DeviceSession>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optInt("id")
+            if (id <= 0) continue
+            out.add(
+                DeviceSession(
+                    id = id,
+                    client = o.optString("client"),
+                    deviceName = o.optString("device_name"),
+                    ip = o.optString("ip"),
+                    longLived = o.optBoolean("long_lived"),
+                    createdAt = o.optString("created_at"),
+                    lastUsedAt = o.optString("last_used_at"),
+                    expiresAt = if (o.isNull("expires_at")) "" else o.optString("expires_at"),
+                    current = o.optBoolean("current")
+                )
+            )
+        }
+        return out
+    }
+
+    // DELETE user/sessions，body {id}
+    fun revokeSession(id: Int, user: WubiCloudUserInfo? = WubiCloudConfig.userInfo): String {
+        if (id <= 0) throw CloudException("参数错误：id")
+        val u = user ?: throw CloudException("未登录，请先登录")
+        val raw = request(
+            "DELETE",
+            url(WubiCloudConfig.baseURL, "user/sessions"),
+            json = JSONObject().apply { put("id", id) },
+            user = u
+        )
+        val root = JSONObject(raw)
+        if (!root.optBoolean("success")) throw CloudException(root.optString("message", "退出登录失败"))
+        return root.optString("message", "已退出该设备")
     }
 
     fun pullDict(
