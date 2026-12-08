@@ -264,6 +264,8 @@ private fun LookPage() {
     var center by remember { mutableStateOf(KeyboardPrefs.centerCandidatesOnWideScreen) }
     var accent by remember { mutableStateOf(KeyboardPrefs.accentColorHex) }
     var phoneLayout by remember { mutableStateOf(KeyboardPrefs.phoneLayout) }
+    var bottomPad by remember { mutableIntStateOf(KeyboardPrefs.bottomPadDp) }
+    var heightScale by remember { mutableIntStateOf(KeyboardPrefs.heightScalePercent) }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
@@ -392,6 +394,54 @@ private fun LookPage() {
                     steps = 3,
                     modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)
                 )
+            }
+        }
+        item {
+            SettingsCard(title = "尺寸") {
+                Text("底部垫高：${bottomPad} dp", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Slider(
+                    value = bottomPad.toFloat(),
+                    onValueChange = {
+                        bottomPad = it.toInt()
+                        KeyboardPrefs.bottomPadDp = bottomPad
+                    },
+                    valueRange = 0f..KeyboardPrefs.BOTTOM_PAD_MAX_DP.toFloat(),
+                    steps = KeyboardPrefs.BOTTOM_PAD_MAX_DP - 1,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                Text(
+                    "空格和全面屏手势条重叠时加大。改完后重新点开输入框生效。",
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("键盘拉伸：${heightScale}%", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Slider(
+                    value = heightScale.toFloat(),
+                    onValueChange = {
+                        heightScale = it.toInt()
+                        KeyboardPrefs.heightScalePercent = heightScale
+                    },
+                    valueRange = KeyboardPrefs.HEIGHT_SCALE_MIN.toFloat()..KeyboardPrefs.HEIGHT_SCALE_MAX.toFloat(),
+                    steps = KeyboardPrefs.HEIGHT_SCALE_MAX - KeyboardPrefs.HEIGHT_SCALE_MIN - 1,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                Text(
+                    "只拉高键区，候选栏高度不变。100% 为默认。",
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = {
+                        bottomPad = 0
+                        heightScale = KeyboardPrefs.HEIGHT_SCALE_DEFAULT
+                        KeyboardPrefs.bottomPadDp = 0
+                        KeyboardPrefs.heightScalePercent = KeyboardPrefs.HEIGHT_SCALE_DEFAULT
+                    },
+                    enabled = bottomPad != 0 || heightScale != KeyboardPrefs.HEIGHT_SCALE_DEFAULT,
+                    modifier = Modifier.padding(horizontal = 8.dp).padding(bottom = 4.dp)
+                ) { Text("复位") }
             }
         }
     }

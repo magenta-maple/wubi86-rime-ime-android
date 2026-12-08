@@ -107,6 +107,12 @@ class KeyboardView(context: Context) : View(context) {
         rebuild()
     }
 
+    // 设置页改了垫高/拉伸后，下次弹出键盘时重算高度
+    fun reloadGeometryFromPrefs() {
+        notifyHeight()
+        rebuild()
+    }
+
     fun setEnglishMode(value: Boolean) {
         if (english == value) return
         english = value
@@ -252,18 +258,32 @@ class KeyboardView(context: Context) : View(context) {
     private var rankDoneRect = RectF()
     private val rankRowRects = mutableListOf<RectF>()
 
-    // 与 iOS SystemLikeKeyboardView.phoneHeight / candidateBarHeight 一致：52 + 212
+    // 与 iOS SystemLikeKeyboardView 一致：候选栏 52 + 键区 212，键区可按比例拉伸
     private val barH get() = KeyboardTheme.dp(context, 52f)
     // 候选栏内容在纵向居中后再整体下移
     private val barContentDy = 6f
-    private val phoneH get() = KeyboardTheme.dp(context, 264f)
+    private val keyAreaH get() =
+        KeyboardTheme.dp(context, 212f * KeyboardPrefs.heightScalePercent / 100f)
+    // 系统导航条占用的像素，手势条 inset 为 0 时靠用户垫高
+    var systemBottomInset: Int = 0
+        set(value) {
+            val v = value.coerceAtLeast(0)
+            if (field == v) return
+            field = v
+            notifyHeight()
+        }
+    private val bottomPadH get() =
+        systemBottomInset + KeyboardTheme.dp(context, KeyboardPrefs.bottomPadDp.toFloat())
+    private val phoneH get() = barH + keyAreaH
     // 造词同码条加在键面上方：无词只留一行提示，有词固定高度并在内部滚动
     private val sameH get() = when {
         !addWord -> 0f
         sameCode.isEmpty() -> dp(34f)
         else -> dp(92f)
     }
-    val contentHeight: Int get() = (phoneH + sameH).toInt()
+    val contentHeight: Int get() = (phoneH + sameH + bottomPadH).toInt()
+    // 键面下沿，垫高区域不放键
+    private val keysBottom get() = (height - bottomPadH).coerceAtLeast(barH)
     private val rankRowH get() = KeyboardTheme.dp(context, 40f)
     private val toolCapsuleH get() = KeyboardTheme.dp(context, 30f)
     private val toolCapsuleMargin get() = KeyboardTheme.dp(context, 8f)
@@ -431,7 +451,7 @@ class KeyboardView(context: Context) : View(context) {
         appliedPhoneLayout = KeyboardPrefs.phoneLayout
         val rows = layout()
         val top = barH + sameH
-        val rowH = (height - top) / rows.size.toFloat()
+        val rowH = (keysBottom - top).coerceAtLeast(1f) / rows.size.toFloat()
         rows.forEachIndexed { ri, row ->
             val y = top + ri * rowH
             if (ri <= 2 || usesQ10) {
@@ -1496,7 +1516,7 @@ class KeyboardView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
         paint.alpha = 255
         paint.color = theme.panelFill
-        canvas.drawRect(0f, barH, width.toFloat(), height.toFloat(), paint)
+        canvas.drawRect(0f, barH, width.toFloat(), keysBottom, paint)
         expandRects.clear()
         val skip = visibleCount.coerceIn(0, candidates.size)
         val rest = candidates.drop(skip)
@@ -1525,14 +1545,14 @@ class KeyboardView(context: Context) : View(context) {
             contentBottom = rect.bottom + dp(8f)
             x += w
         }
-        val viewH = (height - barH).coerceAtLeast(1f)
+        val viewH = (keysBottom - barH).coerceAtLeast(1f)
         maxExpandScrollX = max(0f, contentRight - panelW)
         maxExpandScrollY = max(0f, contentBottom - viewH)
         expandScrollX = expandScrollX.coerceIn(0f, maxExpandScrollX)
         expandScrollY = expandScrollY.coerceIn(0f, maxExpandScrollY)
 
         val save = canvas.save()
-        canvas.clipRect(0f, barH, panelW, height.toFloat())
+        canvas.clipRect(0f, barH, panelW, keysBottom)
         canvas.translate(-expandScrollX, barH - expandScrollY)
         expandRects.forEach { (rect, index) ->
             val text = candidates.getOrNull(index).orEmpty()
@@ -1562,7 +1582,7 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRect(rect.left + dp(8f), rect.bottom - 1f, rect.right - dp(8f), rect.bottom, paint)
         }
         canvas.restoreToCount(save)
-        drawScrollThumb(canvas, barH, height.toFloat(), expandScrollY, maxExpandScrollY)
+        drawScrollThumb(canvas, barH, keysBottom, expandScrollY, maxExpandScrollY)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = Typeface.DEFAULT
     }
@@ -1589,7 +1609,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawRank(canvas: Canvas) {
         paint.color = theme.panelFill
-        canvas.drawRect(0f, barH, width.toFloat(), height.toFloat(), paint)
+        canvas.drawRect(0f, barH, width.toFloat(), keysBottom, paint)
         rankStepRects.clear()
         rankRowRects.clear()
 
@@ -1631,7 +1651,7 @@ class KeyboardView(context: Context) : View(context) {
 
         val listTop = headerTop + KeyboardTheme.dp(context, 52f)
         rankListTop = listTop
-        rankViewportBottom = height - KeyboardTheme.dp(context, 28f)
+        rankViewportBottom = keysBottom - KeyboardTheme.dp(context, 28f)
         maxRankScroll = max(0f, listTop + rankRows.size * rankRowH - rankViewportBottom)
         rankScrollY = rankScrollY.coerceIn(0f, maxRankScroll)
         val listSave = canvas.save()
@@ -1667,7 +1687,7 @@ class KeyboardView(context: Context) : View(context) {
         // 拖动浮层
         if (rankDragFrom in rankRows.indices) {
             val row = rankRows[rankDragFrom]
-            val y = (rankDragFingerY - rankDragOffsetY).coerceIn(listTop, height - rankRowH - KeyboardTheme.dp(context, 40f))
+            val y = (rankDragFingerY - rankDragOffsetY).coerceIn(listTop, keysBottom - rankRowH - KeyboardTheme.dp(context, 40f))
             paint.color = theme.panelFill
             paint.alpha = 230
             val floatR = RectF(KeyboardTheme.dp(context, 8f), y, width - KeyboardTheme.dp(context, 8f), y + rankRowH)
@@ -1686,7 +1706,7 @@ class KeyboardView(context: Context) : View(context) {
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = KeyboardTheme.dp(context, 12f)
         textPaint.color = theme.hint
-        canvas.drawText(rankStatus, width / 2f, height - KeyboardTheme.dp(context, 12f), textPaint)
+        canvas.drawText(rankStatus, width / 2f, keysBottom - KeyboardTheme.dp(context, 12f), textPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

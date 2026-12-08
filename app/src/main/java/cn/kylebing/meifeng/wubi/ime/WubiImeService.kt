@@ -10,6 +10,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import cn.kylebing.meifeng.wubi.data.AppPaths
 import cn.kylebing.meifeng.wubi.data.CandidateRankWeight
 import cn.kylebing.meifeng.wubi.data.DateTimeCandidates
@@ -81,6 +83,12 @@ class WubiImeService : InputMethodService(), KeyboardListener {
                 keyboard.contentHeight
             )
         )
+        // 能读到导航条 inset 时自动垫高；小米手势条常为 0，再靠设置里的手动垫高
+        ViewCompat.setOnApplyWindowInsetsListener(inputRoot) { _, insets ->
+            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            keyboard.systemBottomInset = nav.bottom
+            insets
+        }
         refreshCandidates()
         return inputRoot
     }
@@ -89,6 +97,8 @@ class WubiImeService : InputMethodService(), KeyboardListener {
         super.onStartInputView(info, restarting)
         quotePair.reset()
         keyboard.reloadPhoneLayoutFromPrefs()
+        keyboard.reloadGeometryFromPrefs()
+        ViewCompat.requestApplyInsets(inputRoot)
         syncReturnKey(info)
         syncEnglishModeForHostField(info)
         keyboard.applyNight()

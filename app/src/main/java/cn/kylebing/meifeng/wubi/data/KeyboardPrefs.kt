@@ -153,6 +153,26 @@ object KeyboardPrefs {
         get() = p.getBoolean("keyboard.keyPress.hdr", false)
         set(v) { p.edit().putBoolean("keyboard.keyPress.hdr", v).apply() }
 
+    // 底部垫高（dp）：躲开全面屏手势条，空格不再叠在小白条上
+    const val BOTTOM_PAD_MAX_DP = 48
+    var bottomPadDp: Int
+        get() = p.getInt("keyboard.android.bottomPadDp", 0).coerceIn(0, BOTTOM_PAD_MAX_DP)
+        set(v) { p.edit().putInt("keyboard.android.bottomPadDp", v.coerceIn(0, BOTTOM_PAD_MAX_DP)).apply() }
+
+    // 键区拉伸：100 为默认 212dp，不含候选栏和垫高
+    const val HEIGHT_SCALE_MIN = 80
+    const val HEIGHT_SCALE_MAX = 130
+    const val HEIGHT_SCALE_DEFAULT = 100
+    var heightScalePercent: Int
+        get() = p.getInt("keyboard.android.heightScalePercent", HEIGHT_SCALE_DEFAULT)
+            .coerceIn(HEIGHT_SCALE_MIN, HEIGHT_SCALE_MAX)
+        set(v) {
+            p.edit().putInt(
+                "keyboard.android.heightScalePercent",
+                v.coerceIn(HEIGHT_SCALE_MIN, HEIGHT_SCALE_MAX)
+            ).apply()
+        }
+
     var accentColorHex: String
         get() = normalizeHex(p.getString("keyboard.accent.hex", DEFAULT_ACCENT_HEX)) ?: DEFAULT_ACCENT_HEX
         set(v) { p.edit().putString("keyboard.accent.hex", normalizeHex(v) ?: DEFAULT_ACCENT_HEX).apply() }
